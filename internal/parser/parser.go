@@ -194,6 +194,7 @@ func (p *Parser) parseLine(line string, stats *Stats) error {
         elapsed := p.config.LogFormat.GetField(fields, "duration")
         resultCode := p.config.LogFormat.GetField(fields, "result_code")
         bytes := p.config.LogFormat.GetField(fields, "bytes")
+        clientIP := p.config.LogFormat.GetField(fields, "client_ip")
         method := p.config.LogFormat.GetField(fields, "method")
         urlStr := p.config.LogFormat.GetField(fields, "url")
 
@@ -238,6 +239,11 @@ func (p *Parser) parseLine(line string, stats *Stats) error {
         }
         stats.HTTPResponses[httpCode][category]++
         stats.HTTPByCategory[category]++
+
+        // Update client/subnet metrics if enabled
+        if p.metrics.IsClientOrSubnetTrackingEnabled() {
+                p.metrics.UpdateClientAndSubnetMetrics(clientIP, bytesInt)
+        }
 
         // Skip internal Squid URLs
         if strings.HasPrefix(urlStr, "cache_object://") ||

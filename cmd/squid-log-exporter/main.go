@@ -79,6 +79,14 @@ func main() {
 		log.Printf("  Monitored domains: %d", len(cfg.MonitoredDomains))
 		log.Printf("  Domain patterns: %d", len(cfg.DomainPatterns))
 
+		log.Printf("  Client IP tracking: %v", cfg.Global.EnableClientTracking)
+		if cfg.Global.EnableSubnetTracking {
+			log.Printf("  Subnet tracking: enabled (mask: /%d IPv4, /%d IPv6)", 
+				cfg.Global.SubnetMask, cfg.Global.SubnetIPv6Mask)
+		} else {
+			log.Printf("  Subnet tracking: %v", cfg.Global.EnableSubnetTracking)
+		}
+
 		// Show custom labels that will be used
 		customLabels := cfg.GetCustomLabelKeys()
 		if len(customLabels) > 0 {
@@ -86,9 +94,10 @@ func main() {
 		}
 	}
 
-	// Initialize metrics with custom label keys
+	// Initialize metrics with custom label keys and client tracking config
 	customLabelKeys := cfg.GetCustomLabelKeys()
-	m := metrics.NewMetrics(customLabelKeys)
+
+	m := metrics.NewMetrics(customLabelKeys, &cfg.Global)
 
 	// Initialize parser
 	p := parser.NewParser(*logFile, *positionFile, m, cfg)
@@ -179,6 +188,10 @@ func getDefaultConfig() *config.Config {
 		Global: config.GlobalConfig{
 			TrackAllDomains: true,
 			MaxDomains:      10000,
+			EnableClientTracking: false,
+			EnableSubnetTracking: false,
+			SubnetMask:          24,
+			SubnetIPv6Mask:      64,
 		},
 		LogFormat: config.LogFormatConfig{
 			Type: "squid_native",
