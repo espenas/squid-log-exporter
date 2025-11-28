@@ -3,8 +3,9 @@ package metrics
 import (
 	"strings"
 	"sync"
+	"time"
 
-        "squid-log-exporter/internal/config"
+	"squid-log-exporter/internal/config"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -32,13 +33,20 @@ type Metrics struct {
 	monitoredDomainsP99Duration          *prometheus.GaugeVec
 	monitoredDomainsCacheHitRatio        *prometheus.GaugeVec
 
-        // Client tracking metrics
-        clientRequestsCounter *prometheus.CounterVec
-        clientBytesCounter    *prometheus.CounterVec
+	// Client tracking metrics
+	clientRequestsCounter *prometheus.CounterVec
+	clientBytesCounter    *prometheus.CounterVec
 
-        // Subnet tracking metrics
-        subnetRequestsCounter *prometheus.CounterVec
-        subnetBytesCounter    *prometheus.CounterVec
+	// Subnet tracking metrics
+	subnetRequestsCounter *prometheus.CounterVec
+	subnetBytesCounter    *prometheus.CounterVec
+
+	// Exporter self-monitoring metrics
+	exporterLinesParsedTotal  prometheus.Counter
+	exporterLinesFailedTotal  prometheus.Counter
+	exporterParseDuration     prometheus.Histogram
+	exporterPositionSaveErrors prometheus.Counter
+	exporterLastSuccessTime   prometheus.Gauge
 
 	// Custom label keys for monitored domains
 	customLabelKeys []string
@@ -47,10 +55,10 @@ type Metrics struct {
 	lastSeen map[string]float64
 	mu       sync.RWMutex
 
-        // Tracking configuration
-        clientTrackingEnabled bool
-        subnetTrackingEnabled bool
-        globalConfig          *config.GlobalConfig
+	// Tracking configuration
+	clientTrackingEnabled bool
+	subnetTrackingEnabled bool
+	globalConfig          *config.GlobalConfig
 }
 
 // NewMetrics creates metrics with optional custom label keys
@@ -58,47 +66,84 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 	m := &Metrics{
 		lastSeen:        make(map[string]float64),
 		customLabelKeys: customLabelKeys,
-                globalConfig:    cfg,
-                clientTrackingEnabled: cfg.EnableClientTracking,
-                subnetTrackingEnabled: cfg.EnableSubnetTracking,
+		globalConfig:    cfg,
+		clientTrackingEnabled: cfg.EnableClientTracking,
+		subnetTrackingEnabled: cfg.EnableSubnetTracking,
 	}
 
-        // Initialize client/subnet tracking if enabled
-        if cfg.EnableClientTracking {
-                m.clientRequestsCounter = prometheus.NewCounterVec(
-                        prometheus.CounterOpts{
-                                Name: "squid_client_requests_total",
-                                Help: "Total number of requests per client IP",
-                        },
-                        []string{"client_ip"},
-                )
+	// Initialize client/subnet tracking if enabled
+	if cfg.EnableClientTracking {
+		m.clientRequestsCounter = prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "squid_client_requests_total",
+				Help: "Total number of requests per client IP",
+			},
+			[]string{"client_ip"},
+		)
 
-                m.clientBytesCounter = prometheus.NewCounterVec(
-                        prometheus.CounterOpts{
-                                Name: "squid_client_bytes_total",
-                                Help: "Total bytes transferred per client IP",
-                        },
-                        []string{"client_ip", "direction"},
-                )
-        }
+		m.clientBytesCounter = prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "squid_client_bytes_total",
+				Help: "Total bytes transferred per client IP",
+			},
+			[]string{"client_ip", "direction"},
+		)
+	}
 
-        if cfg.EnableSubnetTracking {
-                m.subnetRequestsCounter = prometheus.NewCounterVec(
-                        prometheus.CounterOpts{
-                                Name: "squid_subnet_requests_total",
-                                Help: "Total number of requests per subnet",
-                        },
-                        []string{"subnet"},
-                )
+	if cfg.EnableSubnetTracking {
+		m.subnetRequestsCounter = prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "squid_subnet_requests_total",
+				Help: "Total number of requests per subnet",
+			},
+			[]string{"subnet"},
+		)
 
-                m.subnetBytesCounter = prometheus.NewCounterVec(
-                        prometheus.CounterOpts{
-                                Name: "squid_subnet_bytes_total",
-                                Help: "Total bytes transferred per subnet",
-                        },
-                        []string{"subnet", "direction"},
-                )
-        }
+		m.subnetBytesCounter = prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "squid_subnet_bytes_total",
+				Help: "Total bytes transferred per subnet",
+			},
+			[]string{"subnet", "direction"},
+		)
+	}
+
+	// Self-monitoring metrics
+	m.exporterLinesParsedTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "squid_exporter_log_lines_parsed_total",
+			Help: "Total number of log lines successfully parsed",
+		},
+	)
+
+	m.exporterLinesFailedTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "squid_exporter_log_lines_failed_total",
+			Help: "Total number of log lines that failed to parse",
+		},
+	)
+
+	m.exporterParseDuration = prometheus.NewHistogram(
+		prometheus.HistogramOpts{
+			Name:    "squid_exporter_log_parse_duration_seconds",
+			Help:    "Time spent parsing log file",
+			Buckets: prometheus.DefBuckets,
+		},
+	)
+
+	m.exporterPositionSaveErrors = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "squid_exporter_position_file_errors_total",
+			Help: "Total number of position file save errors",
+		},
+	)
+
+	m.exporterLastSuccessTime = prometheus.NewGauge(
+		prometheus.GaugeOpts{
+			Name: "squid_exporter_last_successful_parse_timestamp",
+			Help: "Timestamp of last successful log parse (unix timestamp)",
+		},
+	)
 
 	// Global counters
 	m.connectionsTotal = prometheus.NewCounter(prometheus.CounterOpts{
@@ -256,18 +301,52 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 		m.monitoredDomainsCacheHitRatio,
 	)
 
-        // Register client/subnet metrics if enabled
-        if cfg.EnableClientTracking {
-                prometheus.MustRegister(m.clientRequestsCounter)
-                prometheus.MustRegister(m.clientBytesCounter)
-        }
+	// Register self-monitoring metrics
+	prometheus.MustRegister(
+		m.exporterLinesParsedTotal,
+		m.exporterLinesFailedTotal,
+		m.exporterParseDuration,
+		m.exporterPositionSaveErrors,
+		m.exporterLastSuccessTime,
+	)
 
-        if cfg.EnableSubnetTracking {
-                prometheus.MustRegister(m.subnetRequestsCounter)
-                prometheus.MustRegister(m.subnetBytesCounter)
-        }
+	// Register client/subnet metrics if enabled
+	if cfg.EnableClientTracking {
+		prometheus.MustRegister(m.clientRequestsCounter)
+		prometheus.MustRegister(m.clientBytesCounter)
+	}
+
+	if cfg.EnableSubnetTracking {
+		prometheus.MustRegister(m.subnetRequestsCounter)
+		prometheus.MustRegister(m.subnetBytesCounter)
+	}
 
 	return m
+}
+
+// RecordLineParsed increments the successfully parsed lines counter
+func (m *Metrics) RecordLineParsed() {
+       m.exporterLinesParsedTotal.Inc()
+}
+
+// RecordLineFailed increments the failed lines counter
+func (m *Metrics) RecordLineFailed() {
+       m.exporterLinesFailedTotal.Inc()
+}
+
+// RecordParseDuration records the duration of a parse operation
+func (m *Metrics) RecordParseDuration(duration time.Duration) {
+       m.exporterParseDuration.Observe(duration.Seconds())
+}
+
+// RecordPositionSaveError increments the position save error counter
+func (m *Metrics) RecordPositionSaveError() {
+       m.exporterPositionSaveErrors.Inc()
+}
+
+// RecordSuccessfulParse updates the last successful parse timestamp
+func (m *Metrics) RecordSuccessfulParse() {
+       m.exporterLastSuccessTime.Set(float64(time.Now().Unix()))
 }
 
 func makeKey(labels ...string) string {
@@ -460,7 +539,7 @@ func (m *Metrics) UpdateMonitoredDomain(
 // UpdateClientAndSubnetMetrics updates client and/or subnet metrics
 func (m *Metrics) UpdateClientAndSubnetMetrics(clientIP string, bytes int64) {
        if clientIP == "" || clientIP == "-" {
-               return
+	       return
        }
 
        m.mu.Lock()
@@ -468,33 +547,33 @@ func (m *Metrics) UpdateClientAndSubnetMetrics(clientIP string, bytes int64) {
 
        // Client IP tracking
        if m.clientTrackingEnabled && m.clientRequestsCounter != nil {
-               // Track requests
-               key := makeKey("client_req", clientIP)
-               lastValue := m.lastSeen[key]
-               m.clientRequestsCounter.WithLabelValues(clientIP).Add(1)
-               m.lastSeen[key] = lastValue + 1
+	       // Track requests
+	       key := makeKey("client_req", clientIP)
+	       lastValue := m.lastSeen[key]
+	       m.clientRequestsCounter.WithLabelValues(clientIP).Add(1)
+	       m.lastSeen[key] = lastValue + 1
 
-               // Track bytes
-               if bytes > 0 {
-                       m.clientBytesCounter.WithLabelValues(clientIP, "out").Add(float64(bytes))
-               }
+	       // Track bytes
+	       if bytes > 0 {
+		       m.clientBytesCounter.WithLabelValues(clientIP, "out").Add(float64(bytes))
+	       }
        }
 
        // Subnet tracking
        if m.subnetTrackingEnabled && m.subnetRequestsCounter != nil && m.globalConfig != nil {
-               subnet := m.globalConfig.AggregateToSubnet(clientIP)
-               if subnet != "" {
-                       // Track requests
-                       key := makeKey("subnet_req", subnet)
-                       lastValue := m.lastSeen[key]
-                       m.subnetRequestsCounter.WithLabelValues(subnet).Add(1)
-                       m.lastSeen[key] = lastValue + 1
+	       subnet := m.globalConfig.AggregateToSubnet(clientIP)
+	       if subnet != "" {
+		       // Track requests
+		       key := makeKey("subnet_req", subnet)
+		       lastValue := m.lastSeen[key]
+		       m.subnetRequestsCounter.WithLabelValues(subnet).Add(1)
+		       m.lastSeen[key] = lastValue + 1
 
-                       // Track bytes
-                       if bytes > 0 {
-                               m.subnetBytesCounter.WithLabelValues(subnet, "out").Add(float64(bytes))
-                       }
-               }
+		       // Track bytes
+		       if bytes > 0 {
+			       m.subnetBytesCounter.WithLabelValues(subnet, "out").Add(float64(bytes))
+		       }
+	       }
        }
 }
 
