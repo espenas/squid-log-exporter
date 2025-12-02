@@ -75,7 +75,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 	if cfg.EnableClientTracking {
 		m.clientRequestsCounter = prometheus.NewCounterVec(
 			prometheus.CounterOpts{
-				Name: "squid_client_requests_total",
+				Name: "squid_log_client_requests_total",
 				Help: "Total number of requests per client IP",
 			},
 			[]string{"client_ip"},
@@ -83,7 +83,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 
 		m.clientBytesCounter = prometheus.NewCounterVec(
 			prometheus.CounterOpts{
-				Name: "squid_client_bytes_total",
+				Name: "squid_log_client_bytes_total",
 				Help: "Total bytes transferred per client IP",
 			},
 			[]string{"client_ip", "direction"},
@@ -93,7 +93,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 	if cfg.EnableSubnetTracking {
 		m.subnetRequestsCounter = prometheus.NewCounterVec(
 			prometheus.CounterOpts{
-				Name: "squid_subnet_requests_total",
+				Name: "squid_log_subnet_requests_total",
 				Help: "Total number of requests per subnet",
 			},
 			[]string{"subnet"},
@@ -101,7 +101,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 
 		m.subnetBytesCounter = prometheus.NewCounterVec(
 			prometheus.CounterOpts{
-				Name: "squid_subnet_bytes_total",
+				Name: "squid_log_subnet_bytes_total",
 				Help: "Total bytes transferred per subnet",
 			},
 			[]string{"subnet", "direction"},
@@ -111,21 +111,21 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 	// Self-monitoring metrics
 	m.exporterLinesParsedTotal = prometheus.NewCounter(
 		prometheus.CounterOpts{
-			Name: "squid_exporter_log_lines_parsed_total",
+			Name: "squid_log_exporter_lines_parsed_total",
 			Help: "Total number of log lines successfully parsed",
 		},
 	)
 
 	m.exporterLinesFailedTotal = prometheus.NewCounter(
 		prometheus.CounterOpts{
-			Name: "squid_exporter_log_lines_failed_total",
+			Name: "squid_log_exporter_lines_failed_total",
 			Help: "Total number of log lines that failed to parse",
 		},
 	)
 
 	m.exporterParseDuration = prometheus.NewHistogram(
 		prometheus.HistogramOpts{
-			Name:    "squid_exporter_log_parse_duration_seconds",
+			Name:    "squid_log_exporter_parse_duration_seconds",
 			Help:    "Time spent parsing log file",
 			Buckets: prometheus.DefBuckets,
 		},
@@ -133,27 +133,27 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 
 	m.exporterPositionSaveErrors = prometheus.NewCounter(
 		prometheus.CounterOpts{
-			Name: "squid_exporter_position_file_errors_total",
+			Name: "squid_log_exporter_position_save_errors_total",
 			Help: "Total number of position file save errors",
 		},
 	)
 
 	m.exporterLastSuccessTime = prometheus.NewGauge(
 		prometheus.GaugeOpts{
-			Name: "squid_exporter_last_successful_parse_timestamp",
-			Help: "Timestamp of last successful log parse (unix timestamp)",
+			Name: "squid_log_exporter_last_parse_timestamp_seconds",
+			Help: "Unix timestamp of last successful log parse",
 		},
 	)
 
 	// Global counters
 	m.connectionsTotal = prometheus.NewCounter(prometheus.CounterOpts{
-		Name: "squid_connections_total",
+		Name: "squid_log_connections_total",
 		Help: "Total number of connections",
 	})
 
 	m.requestDurationTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
-			Name: "squid_request_duration_seconds_total",
+			Name: "squid_log_request_duration_seconds_total",
 			Help: "Total request duration in seconds by interval",
 		},
 		[]string{"interval"},
@@ -161,7 +161,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 
 	m.cacheStatusTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
-			Name: "squid_cache_status_total",
+			Name: "squid_log_cache_status_total",
 			Help: "Total number of requests by cache status",
 		},
 		[]string{"status"},
@@ -169,7 +169,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 
 	m.httpResponsesTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
-			Name: "squid_http_responses_total",
+			Name: "squid_log_http_responses_total",
 			Help: "Total number of HTTP responses by status code and category",
 		},
 		[]string{"code", "category"},
@@ -178,7 +178,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 	// All domains metrics
 	m.allDomainsRequestsCounter = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
-			Name: "squid_all_domains_requests_total",
+			Name: "squid_log_all_domains_requests_total",
 			Help: "Total requests for all domains (basic tracking)",
 		},
 		[]string{"host", "port"},
@@ -186,7 +186,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 
 	m.allDomainsHTTPResponsesCounter = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
-			Name: "squid_all_domains_http_responses_total",
+			Name: "squid_log_all_domains_http_responses_total",
 			Help: "HTTP responses for all domains by category",
 		},
 		[]string{"host", "port", "category"},
@@ -194,7 +194,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 
 	m.allDomainsBytesCounter = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
-			Name: "squid_all_domains_bytes_total",
+			Name: "squid_log_all_domains_bytes_total",
 			Help: "Total bytes transferred for all domains",
 		},
 		[]string{"host", "port", "direction"},
@@ -206,7 +206,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 
 	m.monitoredDomainsRequestsCounter = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
-			Name: "squid_monitored_domains_requests_total",
+			Name: "squid_log_monitored_domains_requests_total",
 			Help: "Total requests for monitored domains (extended tracking)",
 		},
 		monitoredLabels,
@@ -215,7 +215,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 	monitoredHTTPLabels := append([]string{"host", "port", "code", "category"}, customLabelKeys...)
 	m.monitoredDomainsHTTPResponsesCounter = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
-			Name: "squid_monitored_domains_http_responses_total",
+			Name: "squid_log_monitored_domains_http_responses_total",
 			Help: "HTTP responses for monitored domains with detailed breakdown",
 		},
 		monitoredHTTPLabels,
@@ -224,7 +224,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 	monitoredBytesLabels := append([]string{"host", "port", "direction"}, customLabelKeys...)
 	m.monitoredDomainsBytesCounter = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
-			Name: "squid_monitored_domains_bytes_total",
+			Name: "squid_log_monitored_domains_bytes_total",
 			Help: "Bytes transferred for monitored domains",
 		},
 		monitoredBytesLabels,
@@ -232,7 +232,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 
 	m.monitoredDomainsAvgDuration = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
-			Name: "squid_monitored_domains_duration_seconds_avg",
+			Name: "squid_log_monitored_domains_duration_seconds_avg",
 			Help: "Average request duration for monitored domains",
 		},
 		monitoredLabels,
@@ -240,7 +240,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 
 	m.monitoredDomainsP50Duration = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
-			Name: "squid_monitored_domains_duration_seconds_p50",
+			Name: "squid_log_monitored_domains_duration_seconds_p50",
 			Help: "50th percentile (median) request duration for monitored domains",
 		},
 		monitoredLabels,
@@ -248,7 +248,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 
 	m.monitoredDomainsP90Duration = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
-			Name: "squid_monitored_domains_duration_seconds_p90",
+			Name: "squid_log_monitored_domains_duration_seconds_p90",
 			Help: "90th percentile request duration for monitored domains",
 		},
 		monitoredLabels,
@@ -256,7 +256,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 
 	m.monitoredDomainsP95Duration = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
-			Name: "squid_monitored_domains_duration_seconds_p95",
+			Name: "squid_log_monitored_domains_duration_seconds_p95",
 			Help: "95th percentile request duration for monitored domains",
 		},
 		monitoredLabels,
@@ -264,7 +264,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 
 	m.monitoredDomainsP99Duration = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
-			Name: "squid_monitored_domains_duration_seconds_p99",
+			Name: "squid_log_monitored_domains_duration_seconds_p99",
 			Help: "99th percentile request duration for monitored domains",
 		},
 		monitoredLabels,
@@ -272,7 +272,7 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 
 	m.monitoredDomainsCacheHitRatio = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
-			Name: "squid_monitored_domains_cache_hit_ratio",
+			Name: "squid_log_monitored_domains_cache_hit_ratio",
 			Help: "Cache hit ratio for monitored domains",
 		},
 		monitoredLabels,
