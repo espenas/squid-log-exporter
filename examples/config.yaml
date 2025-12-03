@@ -2,9 +2,19 @@
 global:
   # Track basic metrics for all domains
   track_all_domains: true
-  
+
   # Maximum number of domains to track (safety limit)
   max_domains: 10000
+
+  # Client/Subnet tracking (optional)
+  #  WARNING: enable_client_tracking creates high cardinality!
+  # Only enable if you understand the implications for Prometheus storage.
+  enable_client_tracking: false  # Per-IP tracking (high cardinality)
+  enable_subnet_tracking: false  # Per-subnet tracking (recommended)
+
+  # Subnet aggregation masks (only used if enable_subnet_tracking: true)
+  subnet_mask: 24        # IPv4: /24 = 256 addresses per subnet
+  subnet_ipv6_mask: 64   # IPv6: /64 is standard subnet size
 
 # log_format not needed - using squid_native as default
 

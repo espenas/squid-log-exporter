@@ -1,5 +1,11 @@
+# Example: Squid Combined Log Format
+#
+# Use this when your Squid is configured with logformat "combined"
+# which includes referer and user_agent fields.
+
 global:
   track_all_domains: true
+  max_domains: 10000
 
 log_format:
   type: "squid_combined"  # Preset with referer and user_agent
@@ -7,3 +13,6 @@ log_format:
 monitored_domains:
   - host: "example.com"
     port: "443"
+    labels:
+      service: "web"
+      environment: "prod"
