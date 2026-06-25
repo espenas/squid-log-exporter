@@ -48,7 +48,6 @@ type Parser struct {
 // DomainData holds statistics for a domain
 type DomainData struct {
 	Requests             int
-	BytesIn              int64
 	BytesOut             int64
 	ResponsesByCode      map[string]map[string]int // code -> category -> count
 	ResponsesByCategory  map[string]int
@@ -251,10 +250,7 @@ func (p *Parser) parseLine(line string, stats *Stats) error {
 	stats.HTTPResponses[httpCode][category]++
 	stats.HTTPByCategory[category]++
 
-	// Update client/subnet metrics if enabled
-	if p.metrics.IsClientOrSubnetTrackingEnabled() {
-		p.metrics.UpdateClientAndSubnetMetrics(clientIP, bytesInt)
-	}
+	p.metrics.RecordLineParsed()
 
 	// Skip internal Squid URLs
 	if strings.HasPrefix(urlStr, "cache_object://") ||
@@ -313,10 +309,13 @@ func (p *Parser) parseLine(line string, stats *Stats) error {
 		return nil
 	}
 
+	// Update client/subnet metrics if enabled
+	if p.metrics.IsClientOrSubnetTrackingEnabled() {
+		p.metrics.UpdateClientAndSubnetMetrics(clientIP, bytesInt)
+	}
+
 	// Domain-specific stats
 	p.updateDomainStats(stats, host, port, bytesInt, httpCode, category, durationSeconds, cacheStatus)
-
-	p.metrics.RecordLineParsed()
 
 	return nil
 }
@@ -406,7 +405,6 @@ func (p *Parser) updateMetrics(stats *Stats) {
 
 	// Domain metrics - track "other" for untracked domains
 	var otherRequests float64
-	var otherBytesIn float64
 	var otherBytesOut float64
 	otherResponsesByCategory := make(map[string]int)
 
@@ -440,14 +438,12 @@ func (p *Parser) updateMetrics(stats *Stats) {
 						host,
 						port,
 						float64(data.Requests),
-						float64(data.BytesIn),
 						float64(data.BytesOut),
 						data.ResponsesByCategory,
 					)
 				} else if isUntracked {
 					// Aggregate to "other"
 					otherRequests += float64(data.Requests)
-					otherBytesIn += float64(data.BytesIn)
 					otherBytesOut += float64(data.BytesOut)
 					for category, count := range data.ResponsesByCategory {
 						otherResponsesByCategory[category] += count
@@ -480,7 +476,6 @@ func (p *Parser) updateMetrics(stats *Stats) {
 					port,
 					monitoredDomain.Labels,
 					float64(data.Requests),
-					float64(data.BytesIn),
 					float64(data.BytesOut),
 					data.ResponsesByCode,
 					avgDuration,
@@ -501,7 +496,6 @@ func (p *Parser) updateMetrics(stats *Stats) {
 			"__other__",
 			"0",
 			otherRequests,
-			otherBytesIn,
 			otherBytesOut,
 			otherResponsesByCategory,
 		)

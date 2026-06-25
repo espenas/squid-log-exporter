@@ -270,6 +270,9 @@ func (g *GlobalConfig) AggregateToSubnet(ipStr string) string {
                mask = g.SubnetMask
        }
 
-       _, subnet, _ := net.ParseCIDR(fmt.Sprintf("%s/%d", ip.String(), mask))
+       _, subnet, err := net.ParseCIDR(fmt.Sprintf("%s/%d", ip.String(), mask))
+       if err != nil {
+               return ""
+       }
        return subnet.String()
 }

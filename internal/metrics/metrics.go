@@ -54,9 +54,7 @@ type Metrics struct {
 	mu sync.RWMutex
 
 	// Tracking configuration
-	clientTrackingEnabled bool
-	subnetTrackingEnabled bool
-	globalConfig          *config.GlobalConfig
+	globalConfig *config.GlobalConfig
 }
 
 // NewMetrics creates metrics with optional custom label keys
@@ -64,8 +62,6 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 	m := &Metrics{
 		customLabelKeys: customLabelKeys,
 		globalConfig:    cfg,
-		clientTrackingEnabled: cfg.EnableClientTracking,
-		subnetTrackingEnabled: cfg.EnableSubnetTracking,
 	}
 
 	// Initialize client/subnet tracking if enabled
@@ -346,61 +342,49 @@ func (m *Metrics) RecordSuccessfulParse() {
        m.exporterLastSuccessTime.Set(float64(time.Now().Unix()))
 }
 
-// Global metrics methods
-//
-// count/requests/bytes values passed into these Set*/Update* methods are
-// already this tick's increment (Parse only scans newly-read lines), so they
-// are added to the counters directly rather than diffed against a previous
-// reading.
-func (m *Metrics) SetConnections(count int) {
-	if count <= 0 {
-		return
+// addIfPositive adds value to counter unless it is zero or negative -
+// count/requests/bytes values passed into Set*/Update* methods are already
+// this tick's increment (Parse only scans newly-read lines), never a
+// cumulative total to diff against a previous reading.
+func addIfPositive(counter prometheus.Counter, value float64) {
+	if value > 0 {
+		counter.Add(value)
 	}
-	m.connectionsTotal.Add(float64(count))
+}
+
+// Global metrics methods
+func (m *Metrics) SetConnections(count int) {
+	addIfPositive(m.connectionsTotal, float64(count))
 }
 
 func (m *Metrics) SetRequestDuration(interval string, count int) {
-	if count <= 0 {
-		return
-	}
-	m.requestDurationTotal.WithLabelValues(interval).Add(float64(count))
+	addIfPositive(m.requestDurationTotal.WithLabelValues(interval), float64(count))
 }
 
 func (m *Metrics) SetCacheStatus(status string, count int) {
-	if count <= 0 {
-		return
-	}
-	m.cacheStatusTotal.WithLabelValues(status).Add(float64(count))
+	addIfPositive(m.cacheStatusTotal.WithLabelValues(status), float64(count))
 }
 
 func (m *Metrics) SetHTTPResponse(code, category string, count int) {
-	if count <= 0 {
-		return
-	}
-	m.httpResponsesTotal.WithLabelValues(code, category).Add(float64(count))
+	addIfPositive(m.httpResponsesTotal.WithLabelValues(code, category), float64(count))
 }
 
 // UpdateAllDomains updates metrics for all domains tracking
-func (m *Metrics) UpdateAllDomains(host, port string, requests, bytesIn, bytesOut float64, responsesByCategory map[string]int) {
-	if requests > 0 {
-		m.allDomainsRequestsCounter.WithLabelValues(host, port).Add(requests)
-	}
+func (m *Metrics) UpdateAllDomains(host, port string, requests, bytesOut float64, responsesByCategory map[string]int) {
+	addIfPositive(m.allDomainsRequestsCounter.WithLabelValues(host, port), requests)
 
 	// Only track bytes_out (downloads) - bytes_in is negligible in forward proxy
-	if bytesOut > 0 {
-		m.allDomainsBytesCounter.WithLabelValues(host, port).Add(bytesOut)
-	}
+	addIfPositive(m.allDomainsBytesCounter.WithLabelValues(host, port), bytesOut)
 
 	for category, count := range responsesByCategory {
-		if count > 0 {
-			m.allDomainsHTTPResponsesCounter.WithLabelValues(host, port, category).Add(float64(count))
-		}
+		addIfPositive(m.allDomainsHTTPResponsesCounter.WithLabelValues(host, port, category), float64(count))
 	}
 }
 
-// buildLabelValues builds label values array in correct order
-func (m *Metrics) buildLabelValues(host, port string, customLabels map[string]string) []string {
-	values := []string{host, port}
+// buildLabelValues builds a label values slice in correct order: prefix
+// labels (e.g. host, port) followed by custom label keys in stable order.
+func (m *Metrics) buildLabelValues(customLabels map[string]string, prefix ...string) []string {
+	values := append([]string{}, prefix...)
 	for _, key := range m.customLabelKeys {
 		values = append(values, customLabels[key])
 	}
@@ -411,7 +395,7 @@ func (m *Metrics) buildLabelValues(host, port string, customLabels map[string]st
 func (m *Metrics) UpdateMonitoredDomain(
 	host, port string,
 	customLabels map[string]string,
-	requests, bytesIn, bytesOut float64,
+	requests, bytesOut float64,
 	responsesByCode map[string]map[string]int,
 	avgDuration, p50Duration, p90Duration, p95Duration, p99Duration float64,
 	cacheHits, cacheMisses int,
@@ -420,27 +404,18 @@ func (m *Metrics) UpdateMonitoredDomain(
 	defer m.mu.Unlock()
 
 	// Build base label values (host, port, custom labels)
-	baseLabels := m.buildLabelValues(host, port, customLabels)
+	baseLabels := m.buildLabelValues(customLabels, host, port)
 
-	if requests > 0 {
-		m.monitoredDomainsRequestsCounter.WithLabelValues(baseLabels...).Add(requests)
-	}
+	addIfPositive(m.monitoredDomainsRequestsCounter.WithLabelValues(baseLabels...), requests)
 
 	// Only track bytes_out (downloads) - bytes_in is negligible in forward proxy
-	if bytesOut > 0 {
-		m.monitoredDomainsBytesCounter.WithLabelValues(baseLabels...).Add(bytesOut)
-	}
+	addIfPositive(m.monitoredDomainsBytesCounter.WithLabelValues(baseLabels...), bytesOut)
 
 	// HTTP responses
 	for code, categories := range responsesByCode {
 		for category, count := range categories {
-			if count > 0 {
-				httpLabels := []string{host, port, code, category}
-				for _, key := range m.customLabelKeys {
-					httpLabels = append(httpLabels, customLabels[key])
-				}
-				m.monitoredDomainsHTTPResponsesCounter.WithLabelValues(httpLabels...).Add(float64(count))
-			}
+			httpLabels := m.buildLabelValues(customLabels, host, port, code, category)
+			addIfPositive(m.monitoredDomainsHTTPResponsesCounter.WithLabelValues(httpLabels...), float64(count))
 		}
 	}
 
@@ -469,7 +444,7 @@ func (m *Metrics) UpdateClientAndSubnetMetrics(clientIP string, bytes int64) {
        defer m.mu.Unlock()
 
        // Client IP tracking
-       if m.clientTrackingEnabled && m.clientRequestsCounter != nil {
+       if m.globalConfig.EnableClientTracking && m.clientRequestsCounter != nil {
 	       m.clientRequestsCounter.WithLabelValues(clientIP).Add(1)
 
 	       if bytes > 0 {
@@ -478,7 +453,7 @@ func (m *Metrics) UpdateClientAndSubnetMetrics(clientIP string, bytes int64) {
        }
 
        // Subnet tracking
-       if m.subnetTrackingEnabled && m.subnetRequestsCounter != nil && m.globalConfig != nil {
+       if m.globalConfig.EnableSubnetTracking && m.subnetRequestsCounter != nil {
 	       subnet := m.globalConfig.AggregateToSubnet(clientIP)
 	       if subnet != "" {
 		       m.subnetRequestsCounter.WithLabelValues(subnet).Add(1)
@@ -492,7 +467,5 @@ func (m *Metrics) UpdateClientAndSubnetMetrics(clientIP string, bytes int64) {
 
 // IsClientOrSubnetTrackingEnabled returns true if either tracking is enabled
 func (m *Metrics) IsClientOrSubnetTrackingEnabled() bool {
-       m.mu.RLock()
-       defer m.mu.RUnlock()
-       return m.clientTrackingEnabled || m.subnetTrackingEnabled
+       return m.globalConfig.EnableClientTracking || m.globalConfig.EnableSubnetTracking
 }

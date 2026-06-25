@@ -3,6 +3,8 @@ Description=Squid Log Exporter for Prometheus
 Documentation=https://github.com/espenas/squid-log-exporter
 After=network-online.target squid.service
 Wants=network-online.target
+StartLimitInterval=300
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -19,8 +21,6 @@ ExecStart=/usr/local/bin/squid-log-exporter \
 
 Restart=on-failure
 RestartSec=5s
-StartLimitInterval=300
-StartLimitBurst=5
 
 # Security hardening
 NoNewPrivileges=true
