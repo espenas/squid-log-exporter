@@ -1,0 +1,32 @@
+# Example: Client and Subnet Tracking
+#
+# This example shows how to enable client IP and subnet tracking.
+# ⚠️ WARNING: Client tracking creates high cardinality!
+
+global:
+  track_all_domains: true
+  max_domains: 10000
+  
+  # Client tracking (⚠️ high cardinality - creates one time series per IP)
+  # Only enable in small environments where you understand the impact
+  enable_client_tracking: false
+  
+  # Subnet tracking (✅ recommended - much lower cardinality)
+  # Aggregates IPs into subnets (e.g., /24 = 256 IPs per subnet)
+  enable_subnet_tracking: true
+  
+  # Subnet masks for aggregation
+  subnet_mask: 24        # IPv4: /24 = 256 addresses per subnet
+  subnet_ipv6_mask: 64   # IPv6: /64 is standard subnet size
+  
+  # Alternative subnet masks for different use cases:
+  # subnet_mask: 20      # /20 = 4,096 addresses per subnet (large networks)
+  # subnet_mask: 16      # /16 = 65,536 addresses per subnet (very broad)
+  # subnet_mask: 28      # /28 = 16 addresses per subnet (granular)
+
+monitored_domains:
+  - host: "api.example.com"
+    port: "443"
+    labels:
+      service: "api"
+      environment: "prod"

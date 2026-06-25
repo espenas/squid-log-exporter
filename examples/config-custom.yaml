@@ -1,9 +1,11 @@
-global:
-  track_all_domains: true
-  max_domains: 10000
+# Example: Custom log format
+#
+# Use this when your Squid uses a non-standard log format.
+# This example shows a custom format with all optional fields.
 
 global:
   track_all_domains: true
+  max_domains: 10000
 
 log_format:
   type: "custom"
@@ -25,3 +27,5 @@ log_format:
 monitored_domains:
   - host: "foo.example.com"
     port: "443"
+    labels:
+      service: "api"

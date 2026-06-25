@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+        "net"
 	"os"
 	"regexp"
 	"sort"
@@ -21,6 +22,12 @@ type Config struct {
 type GlobalConfig struct {
 	TrackAllDomains bool `yaml:"track_all_domains"`
 	MaxDomains      int  `yaml:"max_domains"`
+
+        // Client/Subnet tracking
+        EnableClientTracking bool `yaml:"enable_client_tracking"`
+        EnableSubnetTracking bool `yaml:"enable_subnet_tracking"`
+        SubnetMask          int  `yaml:"subnet_mask"`
+        SubnetIPv6Mask      int  `yaml:"subnet_ipv6_mask"`
 }
 
 // LogFormatConfig defines the log format
@@ -101,6 +108,19 @@ func LoadConfig(filename string) (*Config, error) {
 	if config.Global.MaxDomains == 0 {
 		config.Global.MaxDomains = 10000
 	}
+
+        // Set default subnet masks if not specified
+        if config.Global.SubnetMask == 0 {
+                config.Global.SubnetMask = 24 // /24 for IPv4
+        }
+        if config.Global.SubnetIPv6Mask == 0 {
+                config.Global.SubnetIPv6Mask = 64 // /64 for IPv6
+        }
+
+        // Validate subnet masks
+        if err := validateSubnetMasks(&config.Global); err != nil {
+                return nil, err
+        }
 
 	// Apply log format preset or defaults
 	if err := config.applyLogFormatDefaults(); err != nil {
@@ -220,4 +240,39 @@ func (c *Config) GetCustomLabelKeys() []string {
 	sort.Strings(keys)
 
 	return keys
+}
+
+// validateSubnetMasks validates subnet mask configuration
+func validateSubnetMasks(g *GlobalConfig) error {
+       if !g.EnableClientTracking && !g.EnableSubnetTracking {
+               return nil // No validation needed if neither is enabled
+       }
+
+       if g.SubnetMask < 1 || g.SubnetMask > 32 {
+               return fmt.Errorf("subnet_mask must be between 1 and 32, got %d", g.SubnetMask)
+       }
+       if g.SubnetIPv6Mask < 1 || g.SubnetIPv6Mask > 128 {
+               return fmt.Errorf("subnet_ipv6_mask must be between 1 and 128, got %d", g.SubnetIPv6Mask)
+       }
+
+       return nil
+}
+
+// AggregateToSubnet converts an IP to its subnet representation
+func (g *GlobalConfig) AggregateToSubnet(ipStr string) string {
+       ip := net.ParseIP(ipStr)
+       if ip == nil {
+               return ""
+       }
+
+       mask := g.SubnetIPv6Mask
+       if ip.To4() != nil {
+               mask = g.SubnetMask
+       }
+
+       _, subnet, err := net.ParseCIDR(fmt.Sprintf("%s/%d", ip.String(), mask))
+       if err != nil {
+               return ""
+       }
+       return subnet.String()
 }

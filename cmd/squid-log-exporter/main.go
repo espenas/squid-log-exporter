@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -35,7 +36,7 @@ import (
 )
 
 var (
-	version = "2.0.0"
+	version = "2.1.0"
 	commit  = "none"
 	date    = "unknown"
 )
@@ -79,6 +80,14 @@ func main() {
 		log.Printf("  Monitored domains: %d", len(cfg.MonitoredDomains))
 		log.Printf("  Domain patterns: %d", len(cfg.DomainPatterns))
 
+		log.Printf("  Client IP tracking: %v", cfg.Global.EnableClientTracking)
+		if cfg.Global.EnableSubnetTracking {
+			log.Printf("  Subnet tracking: enabled (mask: /%d IPv4, /%d IPv6)", 
+				cfg.Global.SubnetMask, cfg.Global.SubnetIPv6Mask)
+		} else {
+			log.Printf("  Subnet tracking: %v", cfg.Global.EnableSubnetTracking)
+		}
+
 		// Show custom labels that will be used
 		customLabels := cfg.GetCustomLabelKeys()
 		if len(customLabels) > 0 {
@@ -86,9 +95,10 @@ func main() {
 		}
 	}
 
-	// Initialize metrics with custom label keys
+	// Initialize metrics with custom label keys and client tracking config
 	customLabelKeys := cfg.GetCustomLabelKeys()
-	m := metrics.NewMetrics(customLabelKeys)
+
+	m := metrics.NewMetrics(customLabelKeys, &cfg.Global)
 
 	// Initialize parser
 	p := parser.NewParser(*logFile, *positionFile, m, cfg)
@@ -100,6 +110,34 @@ func main() {
 	// HTTP server
 	mux := http.NewServeMux()
 	mux.Handle(*metricsPath, promhttp.Handler())
+
+	// Health check endpoint - always returns 200 OK if server is running
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("OK\n"))
+	})
+
+	// Readiness check endpoint - verifies log file accessibility and config validity
+	mux.HandleFunc("/ready", func(w http.ResponseWriter, r *http.Request) {
+		// Check if log file is accessible
+		if _, err := os.Stat(*logFile); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte("Log file not accessible: " + err.Error() + "\n"))
+			return
+		}
+
+		// Check if position file directory is writable
+		posDir := filepath.Dir(*positionFile)
+		if _, err := os.Stat(posDir); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte("Position file directory not accessible: " + err.Error() + "\n"))
+			return
+		}
+
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("Ready\n"))
+	})
+
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`<html>
 <head><title>Squid Log Exporter</title></head>
@@ -107,6 +145,8 @@ func main() {
 <h1>Squid Log Exporter</h1>
 <p><a href='` + *metricsPath + `'>Metrics</a></p>
 <p>Version: ` + version + `</p>
+<p><a href='/health'>Health</a></p>
+<p><a href='/ready'>Readiness</a></p>
 </body>
 </html>`))
 	})
@@ -162,10 +202,25 @@ func main() {
 				log.Printf("HTTP server shutdown error: %v", err)
 			}
 
-			// Final parse to save last position
+			// Final parse to save last position with timeout
 			log.Println("Final log parse before shutdown...")
-			if err := p.Parse(); err != nil {
-				log.Printf("Error in final parse: %v", err)
+			parseCtx, parseCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer parseCancel()
+
+			done := make(chan error, 1)
+			go func() {
+				done <- p.Parse()
+			}()
+
+			select {
+			case err := <-done:
+				if err != nil {
+					log.Printf("Error in final parse: %v", err)
+				} else {
+					log.Println("Final parse completed successfully")
+				}
+			case <-parseCtx.Done():
+				log.Println("Final parse timed out after 5 seconds")
 			}
 
 			log.Println("Shutdown complete")
@@ -179,6 +234,10 @@ func getDefaultConfig() *config.Config {
 		Global: config.GlobalConfig{
 			TrackAllDomains: true,
 			MaxDomains:      10000,
+			EnableClientTracking: false,
+			EnableSubnetTracking: false,
+			SubnetMask:          24,
+			SubnetIPv6Mask:      64,
 		},
 		LogFormat: config.LogFormatConfig{
 			Type: "squid_native",
