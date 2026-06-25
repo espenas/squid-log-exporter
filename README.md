@@ -39,7 +39,7 @@ Basic tracking for all domains (up to `max_domains`). Provides overview without 
 |--------|--------|-------------|
 | `squid_log_all_domains_requests_total` | `host`, `port` | Total requests |
 | `squid_log_all_domains_http_responses_total` | `host`, `port`, `category` | HTTP responses by category (2xx, 4xx, 5xx) |
-| `squid_log_all_domains_bytes_total` | `host`, `port`, `direction` | Bytes transferred (in/out) |
+| `squid_log_all_domains_bytes_total` | `host`, `port` | Bytes downloaded |
 
 **Note:**
 - When `max_domains` limit is reached, additional domains are aggregated into a special `{host="__other__",port="0"}` metric
@@ -54,7 +54,7 @@ Full tracking with custom labels for your most important domains. Includes detai
 |--------|------|--------|-------------|
 | `squid_log_monitored_domains_requests_total` | Counter | `host`, `port`, *custom labels* | Total requests with business context |
 | `squid_log_monitored_domains_http_responses_total` | Counter | `host`, `port`, `code`, `category`, *custom labels* | Detailed HTTP responses with exact codes |
-| `squid_log_monitored_domains_bytes_total` | Counter | `host`, `port`, `direction`, *custom labels* | Bytes transferred (in/out) |
+| `squid_log_monitored_domains_bytes_total` | Counter | `host`, `port`, *custom labels* | Bytes downloaded |
 | `squid_log_monitored_domains_duration_seconds_avg` | Gauge | `host`, `port`, *custom labels* | Average latency |
 | `squid_log_monitored_domains_duration_seconds_p50` | Gauge | `host`, `port`, *custom labels* | Median latency |
 | `squid_log_monitored_domains_duration_seconds_p90` | Gauge | `host`, `port`, *custom labels* | 90th percentile latency |
@@ -69,7 +69,7 @@ Per-client IP tracking. ⚠️ **High cardinality** - only enable if you underst
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
 | `squid_log_client_requests_total` | Counter | `client_ip` | Total requests per client IP |
-| `squid_log_client_bytes_total` | Counter | `client_ip`, `direction` | Bytes transferred per client IP |
+| `squid_log_client_bytes_total` | Counter | `client_ip` | Bytes downloaded per client IP |
 
 ### Subnet Tracking Metrics (Recommended)
 
@@ -78,7 +78,7 @@ Per-subnet tracking. Much lower cardinality than per-client tracking.
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
 | `squid_log_subnet_requests_total` | Counter | `subnet` | Total requests per subnet |
-| `squid_log_subnet_bytes_total` | Counter | `subnet`, `direction` | Bytes transferred per subnet |
+| `squid_log_subnet_bytes_total` | Counter | `subnet` | Bytes downloaded per subnet |
 
 **Example:**
 ```promql

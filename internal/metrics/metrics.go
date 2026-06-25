@@ -1,7 +1,6 @@
 package metrics
 
 import (
-	"strings"
 	"sync"
 	"time"
 
@@ -51,9 +50,8 @@ type Metrics struct {
 	// Custom label keys for monitored domains
 	customLabelKeys []string
 
-	// State tracking
-	lastSeen map[string]float64
-	mu       sync.RWMutex
+	// Guards concurrent metric updates across overlapping Parse() calls
+	mu sync.RWMutex
 
 	// Tracking configuration
 	clientTrackingEnabled bool
@@ -64,7 +62,6 @@ type Metrics struct {
 // NewMetrics creates metrics with optional custom label keys
 func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 	m := &Metrics{
-		lastSeen:        make(map[string]float64),
 		customLabelKeys: customLabelKeys,
 		globalConfig:    cfg,
 		clientTrackingEnabled: cfg.EnableClientTracking,
@@ -84,9 +81,9 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 		m.clientBytesCounter = prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "squid_log_client_bytes_total",
-				Help: "Total bytes transferred per client IP",
+				Help: "Total bytes downloaded per client IP",
 			},
-			[]string{"client_ip", "direction"},
+			[]string{"client_ip"},
 		)
 	}
 
@@ -102,9 +99,9 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 		m.subnetBytesCounter = prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "squid_log_subnet_bytes_total",
-				Help: "Total bytes transferred per subnet",
+				Help: "Total bytes downloaded per subnet",
 			},
-			[]string{"subnet", "direction"},
+			[]string{"subnet"},
 		)
 	}
 
@@ -195,9 +192,9 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 	m.allDomainsBytesCounter = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "squid_log_all_domains_bytes_total",
-			Help: "Total bytes transferred for all domains",
+			Help: "Total bytes downloaded for all domains",
 		},
-		[]string{"host", "port", "direction"},
+		[]string{"host", "port"},
 	)
 
 	// Monitored domains metrics with dynamic custom labels
@@ -221,11 +218,11 @@ func NewMetrics(customLabelKeys []string, cfg *config.GlobalConfig) *Metrics {
 		monitoredHTTPLabels,
 	)
 
-	monitoredBytesLabels := append([]string{"host", "port", "direction"}, customLabelKeys...)
+	monitoredBytesLabels := append([]string{"host", "port"}, customLabelKeys...)
 	m.monitoredDomainsBytesCounter = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "squid_log_monitored_domains_bytes_total",
-			Help: "Bytes transferred for monitored domains",
+			Help: "Bytes downloaded for monitored domains",
 		},
 		monitoredBytesLabels,
 	)
@@ -349,100 +346,55 @@ func (m *Metrics) RecordSuccessfulParse() {
        m.exporterLastSuccessTime.Set(float64(time.Now().Unix()))
 }
 
-func makeKey(labels ...string) string {
-	return strings.Join(labels, "|")
-}
-
 // Global metrics methods
+//
+// count/requests/bytes values passed into these Set*/Update* methods are
+// already this tick's increment (Parse only scans newly-read lines), so they
+// are added to the counters directly rather than diffed against a previous
+// reading.
 func (m *Metrics) SetConnections(count int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	key := "connections"
-	lastValue := m.lastSeen[key]
-	delta := float64(count) - lastValue
-	if delta > 0 {
-		m.connectionsTotal.Add(delta)
+	if count <= 0 {
+		return
 	}
-	m.lastSeen[key] = float64(count)
+	m.connectionsTotal.Add(float64(count))
 }
 
 func (m *Metrics) SetRequestDuration(interval string, count int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	key := makeKey("duration", interval)
-	lastValue := m.lastSeen[key]
-	delta := float64(count) - lastValue
-	if delta > 0 {
-		m.requestDurationTotal.WithLabelValues(interval).Add(delta)
+	if count <= 0 {
+		return
 	}
-	m.lastSeen[key] = float64(count)
+	m.requestDurationTotal.WithLabelValues(interval).Add(float64(count))
 }
 
 func (m *Metrics) SetCacheStatus(status string, count int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	key := makeKey("cache", status)
-	lastValue := m.lastSeen[key]
-	delta := float64(count) - lastValue
-	if delta > 0 {
-		m.cacheStatusTotal.WithLabelValues(status).Add(delta)
+	if count <= 0 {
+		return
 	}
-	m.lastSeen[key] = float64(count)
+	m.cacheStatusTotal.WithLabelValues(status).Add(float64(count))
 }
 
 func (m *Metrics) SetHTTPResponse(code, category string, count int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	key := makeKey("http", code, category)
-	lastValue := m.lastSeen[key]
-	delta := float64(count) - lastValue
-	if delta > 0 {
-		m.httpResponsesTotal.WithLabelValues(code, category).Add(delta)
+	if count <= 0 {
+		return
 	}
-	m.lastSeen[key] = float64(count)
+	m.httpResponsesTotal.WithLabelValues(code, category).Add(float64(count))
 }
 
 // UpdateAllDomains updates metrics for all domains tracking
 func (m *Metrics) UpdateAllDomains(host, port string, requests, bytesIn, bytesOut float64, responsesByCategory map[string]int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	key := makeKey("all_req", host, port)
-	lastValue := m.lastSeen[key]
-	delta := requests - lastValue
-	if delta > 0 {
-		m.allDomainsRequestsCounter.WithLabelValues(host, port).Add(delta)
+	if requests > 0 {
+		m.allDomainsRequestsCounter.WithLabelValues(host, port).Add(requests)
 	}
-	m.lastSeen[key] = requests
 
-	keyIn := makeKey("all_bytes_in", host, port)
-	lastValueIn := m.lastSeen[keyIn]
-	deltaIn := bytesIn - lastValueIn
-	if deltaIn > 0 {
-		m.allDomainsBytesCounter.WithLabelValues(host, port, "in").Add(deltaIn)
+	// Only track bytes_out (downloads) - bytes_in is negligible in forward proxy
+	if bytesOut > 0 {
+		m.allDomainsBytesCounter.WithLabelValues(host, port).Add(bytesOut)
 	}
-	m.lastSeen[keyIn] = bytesIn
-
-	keyOut := makeKey("all_bytes_out", host, port)
-	lastValueOut := m.lastSeen[keyOut]
-	deltaOut := bytesOut - lastValueOut
-	if deltaOut > 0 {
-		m.allDomainsBytesCounter.WithLabelValues(host, port, "out").Add(deltaOut)
-	}
-	m.lastSeen[keyOut] = bytesOut
 
 	for category, count := range responsesByCategory {
-		keyCat := makeKey("all_http_cat", host, port, category)
-		lastValueCat := m.lastSeen[keyCat]
-		deltaCat := float64(count) - lastValueCat
-		if deltaCat > 0 {
-			m.allDomainsHTTPResponsesCounter.WithLabelValues(host, port, category).Add(deltaCat)
+		if count > 0 {
+			m.allDomainsHTTPResponsesCounter.WithLabelValues(host, port, category).Add(float64(count))
 		}
-		m.lastSeen[keyCat] = float64(count)
 	}
 }
 
@@ -470,54 +422,25 @@ func (m *Metrics) UpdateMonitoredDomain(
 	// Build base label values (host, port, custom labels)
 	baseLabels := m.buildLabelValues(host, port, customLabels)
 
-	// Requests
-	key := makeKey("mon_req", host, port)
-	lastValue := m.lastSeen[key]
-	delta := requests - lastValue
-	if delta > 0 {
-		m.monitoredDomainsRequestsCounter.WithLabelValues(baseLabels...).Add(delta)
+	if requests > 0 {
+		m.monitoredDomainsRequestsCounter.WithLabelValues(baseLabels...).Add(requests)
 	}
-	m.lastSeen[key] = requests
 
-	// Bytes
-	keyIn := makeKey("mon_bytes_in", host, port)
-	lastValueIn := m.lastSeen[keyIn]
-	deltaIn := bytesIn - lastValueIn
-	if deltaIn > 0 {
-		bytesInLabels := []string{host, port, "in"}
-		for _, key := range m.customLabelKeys {
-			bytesInLabels = append(bytesInLabels, customLabels[key])
-		}
-		m.monitoredDomainsBytesCounter.WithLabelValues(bytesInLabels...).Add(deltaIn)
+	// Only track bytes_out (downloads) - bytes_in is negligible in forward proxy
+	if bytesOut > 0 {
+		m.monitoredDomainsBytesCounter.WithLabelValues(baseLabels...).Add(bytesOut)
 	}
-	m.lastSeen[keyIn] = bytesIn
-
-	keyOut := makeKey("mon_bytes_out", host, port)
-	lastValueOut := m.lastSeen[keyOut]
-	deltaOut := bytesOut - lastValueOut
-	if deltaOut > 0 {
-		bytesOutLabels := []string{host, port, "out"}
-		for _, key := range m.customLabelKeys {
-			bytesOutLabels = append(bytesOutLabels, customLabels[key])
-		}
-		m.monitoredDomainsBytesCounter.WithLabelValues(bytesOutLabels...).Add(deltaOut)
-	}
-	m.lastSeen[keyOut] = bytesOut
 
 	// HTTP responses
 	for code, categories := range responsesByCode {
 		for category, count := range categories {
-			keyCode := makeKey("mon_http", host, port, code, category)
-			lastValueCode := m.lastSeen[keyCode]
-			deltaCode := float64(count) - lastValueCode
-			if deltaCode > 0 {
+			if count > 0 {
 				httpLabels := []string{host, port, code, category}
 				for _, key := range m.customLabelKeys {
 					httpLabels = append(httpLabels, customLabels[key])
 				}
-				m.monitoredDomainsHTTPResponsesCounter.WithLabelValues(httpLabels...).Add(deltaCode)
+				m.monitoredDomainsHTTPResponsesCounter.WithLabelValues(httpLabels...).Add(float64(count))
 			}
-			m.lastSeen[keyCode] = float64(count)
 		}
 	}
 
@@ -547,15 +470,10 @@ func (m *Metrics) UpdateClientAndSubnetMetrics(clientIP string, bytes int64) {
 
        // Client IP tracking
        if m.clientTrackingEnabled && m.clientRequestsCounter != nil {
-	       // Track requests
-	       key := makeKey("client_req", clientIP)
-	       lastValue := m.lastSeen[key]
 	       m.clientRequestsCounter.WithLabelValues(clientIP).Add(1)
-	       m.lastSeen[key] = lastValue + 1
 
-	       // Track bytes
 	       if bytes > 0 {
-		       m.clientBytesCounter.WithLabelValues(clientIP, "out").Add(float64(bytes))
+		       m.clientBytesCounter.WithLabelValues(clientIP).Add(float64(bytes))
 	       }
        }
 
@@ -563,15 +481,10 @@ func (m *Metrics) UpdateClientAndSubnetMetrics(clientIP string, bytes int64) {
        if m.subnetTrackingEnabled && m.subnetRequestsCounter != nil && m.globalConfig != nil {
 	       subnet := m.globalConfig.AggregateToSubnet(clientIP)
 	       if subnet != "" {
-		       // Track requests
-		       key := makeKey("subnet_req", subnet)
-		       lastValue := m.lastSeen[key]
 		       m.subnetRequestsCounter.WithLabelValues(subnet).Add(1)
-		       m.lastSeen[key] = lastValue + 1
 
-		       // Track bytes
 		       if bytes > 0 {
-			       m.subnetBytesCounter.WithLabelValues(subnet, "out").Add(float64(bytes))
+			       m.subnetBytesCounter.WithLabelValues(subnet).Add(float64(bytes))
 		       }
 	       }
        }
